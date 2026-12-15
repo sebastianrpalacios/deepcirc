@@ -44,7 +44,7 @@ Synthetic gene circuits enable the programming of biological systems with novel 
 See [Installation](#installation) and [Running DeepCirc](#running-deepcirc) to run DeepCirc using Python. The supercomputing workflow supports scripted runs, custom search settings, training topology policies from scratch, and fine-tuning existing policies.
 ### Use DeepCirc Studio
 
-[DeepCirc Studio](https://deepcirc.onrender.com) is a version of DeepCirc with a graphical user interface. Choose an input profile and define the circuit function in your browser. Studio then uses DeepCirc's pretrained artificial intelligence agent to search for topologies and utilizes neural networks to assign biological parts.
+[DeepCirc Studio](https://deepcirc.onrender.com) is a version of DeepCirc with a graphical user interface. You can define the design task directly in your browser. Studio then uses DeepCirc's pretrained artificial intelligence agent to search for topologies and utilizes neural networks to assign biological parts.
 
 #### Connect the CPU runner
 
