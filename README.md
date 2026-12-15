@@ -1,6 +1,6 @@
 # DeepCirc
 
-This is the repository of DeepCirc, a biological design framework that integrates artificial intelligence, high-performance computing (HPC), and synthetic biology to program living systems. 
+This is the repository of DeepCirc, a biological design framework that integrates artificial intelligence and synthetic biology to program living systems. 
 
 ----
 ## Table of Contents
