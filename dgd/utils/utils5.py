@@ -608,23 +608,7 @@ def calculate_toxicity_score(input_signals_list, G, gate_toxicity_df):
 
 
 def propagate_signals_and_calculate_toxixity_bandpass(G, input_signals, gate_toxicity_df, composition="sum_before_hill"):
-    """
-    Same as propagate_signals_and_calculate_toxixity(), but honors a
-    ``composition`` rule (see propagate_signals_through_graph()) for how a
-    node with multiple incoming edges combines them, instead of always
-    hardcoding sum_before_hill:
-      - "sum_before_hill" (default): predecessor RPU values are summed first,
-            then passed through the node's Hill curve once: y = hill(sum(x_i))
-      - "sum_after_hill": the node's Hill curve is applied separately to each
-            predecessor and the resulting fluxes are added, subtracting
-            (k-1)*ymin so the shared baseline isn't double-counted:
-            y = sum(hill(x_i)) - (k-1)*ymin
 
-    In both cases the gate's toxicity/growth is looked up against
-    cumulative_input = sum(predecessor signals) -- the total RPU load the
-    gate's promoter(s) actually see -- regardless of how that load is later
-    combined through the Hill function(s) to produce the gate's own output.
-    """
     c = 0.4
 
     outputs = {node: 0 for node in G.nodes()}
@@ -681,29 +665,7 @@ def propagate_signals_and_calculate_toxixity_bandpass(G, input_signals, gate_tox
 
 
 def calculate_toxicity_score_bandpass(G, input_node, low, high, gate_toxicity_df, n_sweep=200, composition="sum_before_hill"):
-    """
-    Band-pass (continuous single-input) analogue of calculate_toxicity_score().
 
-    calculate_toxicity_score() evaluates combinational-logic circuits at a
-    finite list of discrete input combinations (the truth table's rows) and
-    takes the worst (min) multiplied-growth-score across them. A band-pass
-    filter instead has a single input swept continuously across its full
-    physiological range, so there's no finite truth table to enumerate --
-    this sweeps that range on a log-spaced grid instead and takes the
-    worst-case multiplied-growth-score across the sweep, using
-    propagate_signals_and_calculate_toxixity_bandpass() at each point (same
-    per-gate log-interpolated growth at that gate's actual cumulative input,
-    same product-across-gates combination within one operating point), now
-    honoring the requested ``composition`` rule so it matches whatever rule
-    was used to compute peak/score for the same circuit.
-
-    Empirically validated against a reference "Band Detector" plot's own
-    growth numbers for two known designs on the rank8/B#2 topology: matched
-    to within 0.001-0.006 (vs. off by up to 0.03 for a coarser worst-case
-    per-part approximation), with the worst-case point converging near the
-    high end of the input's physiological range (not necessarily at the
-    peak or at the target band's own edges).
-    """
     x_vals = np.logspace(np.log10(low), np.log10(high), n_sweep)
     multiplied_scores = []
     per_x_growth_scores = []
@@ -1463,27 +1425,11 @@ def calculate_circuit_score(logical_list, physical_list):
     else:
         return None
 
-# ---------------------------------------------------------------------------
-# Alternative circuit-function-quality metrics
-#
-# calculate_circuit_score() above is the Cello-style *guaranteed* on/off ratio:
-# lowest_true / highest_false, fixed entirely by the single worst ON row and the
-# single worst OFF row of the truth table. The metrics below are complementary --
-# they consume the same (logical_list, physical_list): one single-key dict per
-# truth-table row, the expected boolean output and the simulated RPU output for
-# that row, in matching order -- but summarise behaviour across *all* states.
-# Each returns a single float (or None when the truth table has no ON row or no
-# OFF row); the docstring notes whether higher or lower is better.
-# ---------------------------------------------------------------------------
 
-_RPU_FLOOR = 1e-12  # guard so log/ratio operations stay finite for ~0 outputs
+_RPU_FLOOR = 1e-12  
 
 
 def _split_on_off(logical_list, physical_list):
-    """Return (on_values, off_values) as float numpy arrays: the simulated RPU
-    outputs grouped by the expected boolean output of their truth-table row.
-    Shared unpacking for every metric below (same single-key-dict layout as
-    calculate_circuit_score)."""
     on_values, off_values = [], []
     for logical_dict, physical_dict in zip(logical_list, physical_list):
         logical_value = list(logical_dict.values())[0]
@@ -1494,13 +1440,6 @@ def _split_on_off(logical_list, physical_list):
 
 
 def calculate_mean_dynamic_range(logical_list, physical_list, *, geometric=True):
-    """Average ON/OFF separation across all states instead of worst-vs-worst.
-    HIGHER is better; same units/scale as calculate_circuit_score.
-
-    geometric=True (default): 10 ** (mean(log10 ON) - mean(log10 OFF)), the
-        ratio of the geometric-mean ON output to the geometric-mean OFF output.
-    geometric=False: arithmetic mean(ON) / mean(OFF).
-    """
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1513,23 +1452,6 @@ def calculate_mean_dynamic_range(logical_list, physical_list, *, geometric=True)
 
 def calculate_state_margin_summary(logical_list, physical_list,
                                    threshold=None, percentile=10.0):
-    """Per-state logic margin, in log10 units, relative to a single decision
-    threshold (default: geometric mean of the worst ON and worst OFF output --
-    the boundary implied by calculate_circuit_score).
-
-    For an ON row the margin is log10(rpu / threshold); for an OFF row it is
-    log10(threshold / rpu). Positive => that state sits on the correct side.
-
-    Returns a summary dict (not a bare float) so the caller can pick an
-    aggregate:
-      - "min"              worst state; > 0 iff every state is separated
-      - "mean"             average margin over all states (HIGHER better)
-      - "percentile"       the `percentile`-th percentile margin (default 10th)
-      - "fraction_correct" fraction of states with margin > 0
-      - "threshold"        the threshold actually used
-    calculate_circuit_score is 10 ** (2 * "min") when measured against this
-    same default threshold.
-    """
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1550,11 +1472,6 @@ def calculate_state_margin_summary(logical_list, physical_list,
 
 
 def calculate_separation_zscore(logical_list, physical_list):
-    """Standardised separation of the ON vs OFF output clouds in log10 space:
-    (mean(log10 ON) - mean(log10 OFF)) / pooled_std. HIGHER is better. Unlike
-    a worst/worst ratio it rewards tight, consistent ON and OFF populations
-    and penalises spread within either class. The pooled std is floored at
-    1e-6 so the ratio stays finite for degenerate (zero-variance) inputs."""
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1567,11 +1484,6 @@ def calculate_separation_zscore(logical_list, physical_list):
 
 
 def calculate_state_separability_auc(logical_list, physical_list):
-    """Probability that a randomly chosen ON state has a higher output than a
-    randomly chosen OFF state (ties = 0.5) -- the ROC-AUC of thresholding the
-    raw output to classify a state as ON vs OFF. 1.0 => some threshold
-    separates every state; 0.5 => no separation. HIGHER is better. Rank-based,
-    so insensitive to the absolute RPU scale and to outliers."""
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1581,12 +1493,6 @@ def calculate_state_separability_auc(logical_list, physical_list):
 
 
 def calculate_truth_table_rmse(logical_list, physical_list):
-    """Fidelity of the full predicted response to the ideal digital response.
-    LOWER is better (0 = perfectly digital). Every output is mapped to [0, 1]
-    by log10-scaling between the smallest and largest output across all states,
-    then compared to the target boolean vector (0 for OFF rows, 1 for ON rows);
-    the return value is the RMSE over all states, so every state that leans the
-    wrong way is penalised, not only the extremes."""
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1602,10 +1508,6 @@ def calculate_truth_table_rmse(logical_list, physical_list):
 
 
 def calculate_signal_error_rate(logical_list, physical_list, threshold=None):
-    """Fraction of truth-table states on the wrong side of a single decision
-    threshold (default: geometric mean of the worst ON and worst OFF output).
-    LOWER is better (0 => one threshold classifies every state correctly);
-    a hard digital error count to complement the analogue-margin metrics."""
     on, off = _split_on_off(logical_list, physical_list)
     if on.size == 0 or off.size == 0:
         return None
@@ -1619,11 +1521,6 @@ def calculate_signal_error_rate(logical_list, physical_list, threshold=None):
 
 
 def calculate_mean_growth_score(per_state_growth_scores):
-    """Average-case counterpart to the worst-case toxicity/growth score (which
-    takes the min multiplied-growth across truth-table states). Takes the
-    per-state multiplied-growth values and returns their mean, so a circuit
-    that is toxic in only one rare state is not summarised solely by that
-    state. HIGHER is better. Returns None for an empty input."""
     scores = np.asarray(list(per_state_growth_scores), dtype=float)
     if scores.size == 0:
         return None
@@ -2976,18 +2873,6 @@ def sample_valid_permutations(
     return valid_samples
 
 def save_valid_permutations(valid_permutations, file_path):
-    # This cache file is keyed only by (gate_count, library), not by circuit --
-    # every circuit that shares a gate_count+library writes to the same path.
-    # With many circuits per gate_count run concurrently (as intended for the
-    # multi-topology sweep), multiple jobs can race to write it at once. A
-    # direct to_hdf(file_path, ...) write is not atomic: a reader (or another
-    # writer) can observe a truncated/corrupted file mid-write, which is
-    # exactly what happened for 0x2B (HDF5ExtError: truncated file) racing
-    # against 0x2C for the same tetr7/gate_count=5 cache file. Fix: write to a
-    # unique temp file in the same directory, then os.rename() into place --
-    # rename is atomic on the same filesystem (POSIX), so any reader only
-    # ever sees either no file yet or one fully-written complete file, never
-    # a partial one.
     file_path = Path(file_path)
     tmp_path = file_path.with_name(f"{file_path.stem}.tmp{os.getpid()}{file_path.suffix}")
     df_valid_permutations = pd.DataFrame(valid_permutations)
@@ -2999,9 +2884,6 @@ def load_valid_permutations(file_path):
     try:
         df_valid_permutations = pd.read_hdf(file_path, key='df')
     except Exception as e:
-        # A pre-existing file from before the atomic-write fix (or any other
-        # corruption) should be treated as a cache miss, not a hard crash --
-        # the caller can regenerate it. Surface a clear message either way.
         raise OSError(
             f"Failed to read cached valid-permutations file '{file_path}' "
             f"(possibly corrupted/truncated from a concurrent-write race on "
