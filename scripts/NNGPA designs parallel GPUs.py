@@ -260,17 +260,6 @@ def main():
             growth_score_threshold = 0.1
 
         if gate_count >= 8:
-            # The template's flat --percentage 0.01 was carried over from the
-            # 3-input sweep's calibration without per-gate-count reconsideration.
-            # For gate_count>=8, where the promotion gate now has to work at
-            # circuit_score>1 (see circuit_score_threshold below) instead of
-            # >=2, giving the NN regressors far more ground-truth training
-            # examples increases the odds of them actually seeing -- and
-            # learning to correctly predict -- rare, real >1-scoring designs,
-            # rather than only ever encountering them for the first time as an
-            # unlabeled prediction target. gate_count<=7 is left on the
-            # CLI-provided value so past results there remain exactly
-            # reproducible.
             percentage = 0.5
 
 
@@ -325,25 +314,6 @@ def main():
                 print("Example permutation:", valid_permutations[0] if valid_permutations else "No permutations found")
                 
             elif gate_count >= 7:
-                # The cap is a ceiling, not a target: only fall back to capped
-                # rejection sampling when the exact valid-permutation population
-                # genuinely exceeds valid_permutations_sample_cap. Checking this
-                # up front with the closed-form counter (cheap: polynomial
-                # multiplication, no enumeration) avoids two real problems seen
-                # in practice for smaller libraries paired with gate_count>=7:
-                #   1. Crashes: rng.sample(elements, r) raises ValueError when
-                #      r > len(elements) (e.g. gate_count=7 on a 5-part library
-                #      like tetr5) -- count_valid_permutations_v2 instead just
-                #      returns 0 for that case, letting us skip cleanly.
-                #   2. Massive wasted duplication: sample_valid_permutations has
-                #      no uniqueness check, so requesting a cap far larger than
-                #      the true population (e.g. tetr7's 5,040 true 7-gate
-                #      permutations against a 500,000,000 cap) burns huge time
-                #      and memory collecting ~1e5x duplicate copies of the same
-                #      handful of designs, which the sort+dedupe step below then
-                #      throws away anyway. Exact enumeration gets the identical
-                #      final answer directly, the same way the gate_count<=6
-                #      branch above already does.
                 true_valid_count = count_valid_permutations_v2(
                     list_of_gates_indices, gate_count, protein_groups, max_per_group=1
                 )
@@ -386,26 +356,6 @@ def main():
                     n_samples = valid_permutations_sample_cap
 
                     if gate_count >= 8:
-                        # A flat max_tries=10*n_samples is generous when acceptance is
-                        # high (e.g. the 3in combined27 library at gate_count=7 saw
-                        # ~45% acceptance and finished comfortably under 10x), but it
-                        # silently collapses for smaller/more-constrained libraries at
-                        # higher gate counts: the "at most one part per protein
-                        # family" constraint gets combinatorially harder to satisfy by
-                        # chance as gate_count grows, so max_tries runs out long
-                        # before n_samples valid permutations are found (observed: as
-                        # low as ~1% of the requested pool at gate_count=11 on a
-                        # 19-part library, well before the walltime was ever at risk).
-                        # Instead, size max_tries off the true acceptance rate
-                        # (true_valid_count over all raw r-permutations of the
-                        # library, already known at this point), with a 20% margin
-                        # for sampling variance, so the loop can actually reach
-                        # n_samples regardless of library size or gate_count -- capped
-                        # at max_tries_ceiling so a pathologically low acceptance rate
-                        # degrades to a smaller pool instead of an unbounded run.
-                        # gate_count==7 is left on the original formula so past runs
-                        # at that gate count (e.g. 3in combined27/0x9E) stay exactly
-                        # reproducible.
                         total_orderings = math.perm(len(list_of_gates_indices), gate_count)
                         acceptance_rate = true_valid_count / total_orderings
                         max_tries = min(
@@ -1687,17 +1637,6 @@ def main():
             len(filter_condition_for_circuit_score)
 
 
-            # This is a stage-1 pre-filter over the NN-*predicted* scores, used only to cut
-            # the (potentially hundreds-of-millions-row) valid-permutation pool down to a
-            # candidate set before the expensive exact-simulation stage 2 (whose own filter,
-            # a few dozen lines down, uses growth_score_threshold on the *exact* toxicity:
-            # 0.75/0.65/0.1 for gate_count<=6/==7/>=8). A flat 0.5 here is harmless when it's
-            # <= growth_score_threshold (true for gate_count<=7, where it stays 0.5 below),
-            # since nothing that clears stage 2 could have been dropped at stage 1 -- but for
-            # gate_count>=8, growth_score_threshold drops to 0.1, *below* a flat 0.5, so any
-            # candidate with true toxicity in [0.1, 0.5) would be discarded here before ever
-            # reaching stage 2's own (correct, lower) bar. min(...) keeps stage 1 no stricter
-            # than stage 2 for every gate_count while leaving gate_count<=7 byte-identical.
             toxicity_score_threshold = min(0.5, growth_score_threshold)
             filter_condition_for_toxicty_score = y_predicted_toxicity_scores >= toxicity_score_threshold
             (y_predicted_toxicity_scores >= toxicity_score_threshold).sum()
@@ -1729,14 +1668,6 @@ def main():
 
             print(len(gate_assignments_predicted_to_have_high_scores))
 
-            # X_valid_permutations_tensor, X_valid_permutations, method_1_result, and method_2_result
-            # each hold a full copy of the (potentially hundreds-of-millions-of-rows) population and
-            # are never used again in this design block. valid_permutations itself is still referenced
-            # later, but only inside `if plotting:` blocks (plotting defaults to False and isn't passed
-            # in any current sbatch template) and in the metadata dict below (which only needs its
-            # length, captured here as n_valid_permutations_total). Freed here, before the stage-2b
-            # re-verification call, since leaving all of them resident was pushing RSS high enough
-            # (~260GB/332GB observed) to stall that step before a single batch could complete.
             n_valid_permutations_total = len(valid_permutations)
             del X_valid_permutations_tensor, X_valid_permutations, method_1_result, method_2_result
             if not plotting:
